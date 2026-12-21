@@ -28,6 +28,7 @@ export async function chargerReseau(): Promise<DonneesReseau> {
 }
 
 export const urlTraces = `${BASE}traces.geojson`;
+export const urlAVerifier = `${BASE}a-verifier.geojson`;
 
 export function chargerPassages(arret: Arret): Promise<PassagesArret> {
   return charger<PassagesArret>(`passages/${arret.fichier}.json`);

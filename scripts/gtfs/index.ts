@@ -6,12 +6,13 @@
 //
 // Les tracés suivent les routes grâce à scripts/gtfs/segments.json, rempli par `pnpm traces`.
 
-import { mkdir, rm, writeFile } from "node:fs/promises";
+import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { parseArgs } from "node:util";
 import { convertir } from "./conversion.ts";
 import { lireSegments } from "./segments.ts";
 import { chargerGtfs } from "./source.ts";
+import { LIBELLES, type Raison } from "./verification.ts";
 
 const SORTIE = "public/donnees";
 
@@ -37,6 +38,33 @@ await Promise.all([
   ecrire("version.json", donnees.version),
   ...donnees.passages.map((p, i) => ecrire(`passages/${donnees.arrets[i].fichier}.json`, p)),
 ]);
+
+// Tracés suspects repérés par `pnpm traces`, affichés en rouge avec ?verifier dans l'URL.
+try {
+  const aVerifier = JSON.parse(await readFile(new URL("./a-verifier.json", import.meta.url), "utf8")) as {
+    cle: string;
+    de: { id: string; nom: string };
+    vers: { id: string; nom: string };
+    lignes: string[];
+    raisons: string[];
+    points: [number, number][];
+  }[];
+  await ecrire("a-verifier.geojson", {
+    type: "FeatureCollection",
+    features: aVerifier.map((v) => ({
+      type: "Feature",
+      properties: {
+        correction: `${v.de.id}>${v.vers.id}`,
+        titre: `${v.de.nom} → ${v.vers.nom}`,
+        lignes: v.lignes.join(", "),
+        raisons: v.raisons.map((r) => LIBELLES[r as Raison] ?? r).join(" ; "),
+      },
+      geometry: { type: "LineString", coordinates: v.points },
+    })),
+  });
+} catch (e) {
+  if ((e as NodeJS.ErrnoException).code !== "ENOENT") throw e;
+}
 
 console.log(
   `${donnees.lignes.length} lignes, ${donnees.arrets.length} arrêts, ${donnees.traces.features.length} tracés.`,

@@ -1,0 +1,3 @@
+route_id,agency_id,route_short_name,route_long_name,route_desc,route_type,route_color,route_text_color
+A,DEMO,A,Gare – Bourran,,3,A8432C,FFFFFF
+S1,DEMO,S1,"Lycée Foch, desserte scolaire",Ligne scolaire,3,2F6B4F,FFFFFF

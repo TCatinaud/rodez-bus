@@ -1,0 +1,13 @@
+@import "tailwindcss";
+
+@theme {
+  --font-sans: "Atkinson Hyperlegible", system-ui, sans-serif;
+  --color-accent: #a8432c;
+  --color-accent-sombre: #e58a6f;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+}

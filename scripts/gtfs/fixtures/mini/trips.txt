@@ -1,0 +1,7 @@
+route_id,service_id,trip_id,trip_headsign,direction_id,shape_id,wheelchair_accessible
+A,SEM,A1,Bourran,0,SA0,1
+A,SEM,A2,Bourran,0,SA0,1
+A,SEM,A3,Gare SNCF,1,SA1,1
+A,SAM,A4,Bourran,0,SA0,2
+A,SEM,A5,Bourran,0,SA0,1
+S1,SCO,S1A,Lycée Foch,0,,0

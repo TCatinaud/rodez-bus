@@ -1,0 +1,50 @@
+name: Tracés
+
+# Recalcule scripts/gtfs/segments.json (itinéraires routiers OSM entre arrêts) et le committe.
+# Se lance à la main (Actions > Tracés > Run workflow) après une nouvelle version du GTFS,
+# et tout seul quand le code de calcul change.
+
+on:
+  workflow_dispatch:
+    inputs:
+      tout:
+        description: "Recalculer aussi les tronçons déjà connus"
+        type: boolean
+        default: false
+  push:
+    paths:
+      - scripts/gtfs/routage.ts
+      - scripts/gtfs/traces.ts
+      - .github/workflows/traces.yml
+
+concurrency:
+  group: traces-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  traces:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Calcul des tracés
+        # Un changement du code de calcul invalide tous les tronçons déjà calculés.
+        run: pnpm traces ${{ (github.event_name == 'push' || inputs.tout) && '--tout' || '' }}
+      - name: Commit de segments.json
+        run: |
+          if git diff --quiet --exit-code -- scripts/gtfs/segments.json && git ls-files --error-unmatch scripts/gtfs/segments.json >/dev/null 2>&1; then
+            echo "segments.json inchangé"
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add scripts/gtfs/segments.json
+          git commit -m "Mettre à jour les tracés routiers (segments.json)"
+          git push

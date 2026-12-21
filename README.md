@@ -1,4 +1,4 @@
-# Ruthène
+# Rodez bus
 
 Web app **non officielle** des horaires de bus de Rodez : carte du réseau, prochains passages, lignes scolaires.
 Les horaires sont théoriques et viennent du GTFS publié sur [transport.data.gouv.fr](https://transport.data.gouv.fr) (Licence Ouverte 2.0).

@@ -1,11 +1,12 @@
 {
-  "name": "ruthene",
+  "name": "rodez-bus",
   "version": "0.1.0",
   "private": true,
   "scripts": {
     "dev": "vite",
     "donnees": "node scripts/gtfs/index.ts",
     "donnees:demo": "node scripts/gtfs/index.ts --dossier scripts/gtfs/fixtures/mini",
+    "traces": "node scripts/gtfs/traces.ts",
     "build": "tsc --noEmit && vite build",
     "preview": "vite preview",
     "test": "vitest",

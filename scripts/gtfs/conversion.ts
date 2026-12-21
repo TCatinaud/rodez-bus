@@ -13,6 +13,8 @@ import type {
 import { decalerDate, jourSemaine, lireHeureGtfs } from "../../src/domain/temps.ts";
 import type { Ligne as LigneCsv } from "./csv.ts";
 import type { TablesGtfs } from "./lecture.ts";
+import { suivreLesRoutes, type Segments } from "./segments.ts";
+import { enVacances, type Periode } from "./vacances.ts";
 
 export interface Trace {
   type: "Feature";
@@ -24,10 +26,24 @@ export interface DonneesConverties {
   lignes: Ligne[];
   arrets: Arret[];
   traces: { type: "FeatureCollection"; features: Trace[] };
+  /** Tronçons entre arrêts restés en ligne droite, faute d'itinéraire routier dans segments.json. */
+  troncons: { total: number; manquants: number };
   passages: PassagesArret[];
   calendrier: Calendrier;
   version: VersionDonnees;
 }
+
+export interface Options {
+  /** Itinéraires routiers entre arrêts (segments.json). */
+  segments?: Segments;
+  /** Vacances scolaires : les courses scolaires n'y roulent pas. */
+  vacances?: Periode[];
+  /** Noms courts des lignes scolaires. */
+  lignesScolaires?: string[];
+}
+
+/** Suffixe ajouté au service des courses scolaires, absent du calendrier pendant les vacances. */
+export const SUFFIXE_SCOLAIRE = "|scolaire";
 
 export interface Origine {
   empreinte: string;
@@ -37,7 +53,8 @@ export interface Origine {
 
 const JOURS = ["monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"];
 
-export function convertir(tables: TablesGtfs, origine: Origine): DonneesConverties {
+export function convertir(tables: TablesGtfs, origine: Origine, options: Options = {}): DonneesConverties {
+  const { segments = new Map(), vacances = [], lignesScolaires = [] } = options;
   const table = (nom: string, obligatoire = true): LigneCsv[] => {
     const t = tables.get(nom);
     if (!t && obligatoire) throw new Error(`Fichier GTFS manquant : ${nom}.txt`);
@@ -69,8 +86,10 @@ export function convertir(tables: TablesGtfs, origine: Origine): DonneesConverti
     nomLong: r.route_long_name,
     couleur: `#${r.route_color || "555555"}`,
     couleurTexte: `#${r.route_text_color || "FFFFFF"}`,
-    type: typeDeLigne(r),
+    type: lignesScolaires.includes(r.route_short_name) ? "scolaire" : typeDeLigne(r),
   }));
+  const scolaires = new Set(lignes.filter((l) => l.type === "scolaire").map((l) => l.id));
+  const servicesScolaires = new Set<string>();
   const couleurs = new Map(lignes.map((l) => [l.id, l.couleur]));
 
   // Départs et lignes par arrêt. Un terminus n'a pas de départ mais reste sur la carte.
@@ -84,6 +103,7 @@ export function convertir(tables: TablesGtfs, origine: Origine): DonneesConverti
       set.add(course.route_id);
       lignesParArret.set(st.stop_id, set);
     }
+    if (scolaires.has(course.route_id)) servicesScolaires.add(course.service_id);
     const destination = course.trip_headsign || nomsArrets.get(liste.at(-1)!.stop_id) || "";
     liste.forEach((st, i) => {
       // On ne monte ni au terminus, ni à un arrêt où la montée est interdite.
@@ -93,7 +113,7 @@ export function convertir(tables: TablesGtfs, origine: Origine): DonneesConverti
       const depart: Depart = {
         l: course.route_id,
         d: destination,
-        s: course.service_id,
+        s: scolaires.has(course.route_id) ? course.service_id + SUFFIXE_SCOLAIRE : course.service_id,
         h: lireHeureGtfs(heure),
         p: pmr(course.wheelchair_accessible),
       };
@@ -121,15 +141,28 @@ export function convertir(tables: TablesGtfs, origine: Origine): DonneesConverti
     departs: (departsParArret.get(a.id) ?? []).sort((x, y) => x.h - y.h),
   }));
 
+  const traces = construireTraces(table("shapes", false), trips, arretsParCourse, stops, couleurs);
+  let manquants = 0;
+  let total = 0;
+  for (const trace of traces) {
+    total += trace.geometry.coordinates.length - 1;
+    const resultat = suivreLesRoutes(trace.geometry.coordinates, segments);
+    trace.geometry.coordinates = resultat.points;
+    manquants += resultat.manquants;
+  }
+
   const calendrier = construireCalendrier(table("calendar", false), table("calendar_dates", false));
+  for (const [date, services] of Object.entries(calendrier.services)) {
+    if (enVacances(date, vacances)) continue;
+    const enPlus = services.filter((s) => servicesScolaires.has(s)).map((s) => s + SUFFIXE_SCOLAIRE);
+    calendrier.services[date] = [...services, ...enPlus].sort();
+  }
 
   return {
     lignes,
     arrets,
-    traces: {
-      type: "FeatureCollection",
-      features: construireTraces(table("shapes", false), trips, arretsParCourse, stops, couleurs),
-    },
+    traces: { type: "FeatureCollection", features: traces },
+    troncons: { total, manquants },
     passages,
     calendrier,
     version: {

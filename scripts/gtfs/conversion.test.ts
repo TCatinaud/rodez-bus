@@ -39,7 +39,22 @@ describe("convertir", () => {
   it("applique les exceptions du calendrier", () => {
     expect(donnees.calendrier.services["20261221"]).toEqual(["SEM"]);
     expect(donnees.calendrier.services["20261225"]).toBeUndefined();
-    expect(donnees.calendrier.services["20270104"]).toEqual(["SCO", "SEM"]);
+    expect(donnees.calendrier.services["20270104"]).toEqual(["SCO", "SCO|scolaire", "SEM"]);
+  });
+
+  it("retire les courses scolaires pendant les vacances", () => {
+    const avecVacances = convertir(tables, { empreinte: "test", source: "test", genereLe: new Date() }, {
+      vacances: [{ nom: "Vacances d'Hiver", debut: "20270220", fin: "20270307" }],
+    });
+    expect(avecVacances.calendrier.services["20270222"]).toEqual(["SCO", "SEM"]);
+    expect(avecVacances.calendrier.services["20270308"]).toEqual(["SCO", "SCO|scolaire", "SEM"]);
+    const gare = avecVacances.passages.find((p) => p.arret === "GARE")!;
+    expect(gare.departs.filter((d) => d.l === "S1").every((d) => d.s === "SCO|scolaire")).toBe(true);
+  });
+
+  it("classe en scolaire les lignes désignées", () => {
+    const res = convertir(tables, { empreinte: "test", source: "test", genereLe: new Date() }, { lignesScolaires: ["A"] });
+    expect(res.lignes.find((l) => l.id === "A")?.type).toBe("scolaire");
   });
 
   it("construit un tracé par ligne et direction, même sans shapes", () => {

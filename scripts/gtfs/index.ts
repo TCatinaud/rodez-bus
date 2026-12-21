@@ -3,14 +3,17 @@
 //   pnpm donnees                       télécharge depuis transport.data.gouv.fr
 //   pnpm donnees --zip chemin/gtfs.zip utilise une archive locale
 //   pnpm donnees:demo                  utilise le mini GTFS d'exemple (scripts/gtfs/fixtures/mini)
+//
+// Les tracés suivent les routes grâce à scripts/gtfs/segments.json, rempli par `pnpm traces`.
 
-import { createHash } from "node:crypto";
-import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { parseArgs } from "node:util";
 import { convertir } from "./conversion.ts";
-import { lireDossier, lireZip, type TablesGtfs } from "./lecture.ts";
-import { telechargerGtfs } from "./telechargement.ts";
+import { LIGNES_SCOLAIRES } from "./scolaire.ts";
+import { lireSegments } from "./segments.ts";
+import { chargerGtfs } from "./source.ts";
+import { telechargerVacances, type Periode } from "./vacances.ts";
 
 const SORTIE = "public/donnees";
 
@@ -18,24 +21,22 @@ const { values } = parseArgs({
   options: { zip: { type: "string" }, dossier: { type: "string" } },
 });
 
-let tables: TablesGtfs;
-let empreinte: string;
-let source: string;
+const { tables, empreinte, source } = await chargerGtfs(values);
+const segments = await lireSegments();
 
-if (values.dossier) {
-  tables = await lireDossier(values.dossier);
-  empreinte = "demo";
-  source = "Données d'exemple (fictives)";
-} else {
-  const { octets, source: origine } = values.zip
-    ? { octets: new Uint8Array(await readFile(values.zip)), source: values.zip }
-    : await telechargerGtfs();
-  tables = lireZip(octets);
-  empreinte = createHash("sha256").update(octets).digest("hex");
-  source = origine;
+let vacances: Periode[] = [];
+try {
+  vacances = await telechargerVacances();
+} catch (e) {
+  // Sans calendrier scolaire, les courses scolaires restent affichées tous les jours plutôt que de disparaître.
+  console.warn(`Vacances scolaires non récupérées, courses scolaires affichées tous les jours : ${(e as Error).message}`);
 }
 
-const donnees = convertir(tables, { empreinte, source, genereLe: new Date() });
+const donnees = convertir(tables, { empreinte, source, genereLe: new Date() }, {
+  segments,
+  vacances,
+  lignesScolaires: LIGNES_SCOLAIRES,
+});
 
 await rm(SORTIE, { recursive: true, force: true });
 await mkdir(join(SORTIE, "passages"), { recursive: true });
@@ -55,3 +56,8 @@ console.log(
   `${donnees.lignes.length} lignes, ${donnees.arrets.length} arrêts, ${donnees.traces.features.length} tracés.`,
   `Données valables du ${donnees.calendrier.debut} au ${donnees.calendrier.fin}. Écrites dans ${SORTIE}/.`,
 );
+if (donnees.troncons.manquants > 0) {
+  console.warn(
+    `${donnees.troncons.manquants} tronçons sur ${donnees.troncons.total} restent en ligne droite : lancez pnpm traces pour les calculer.`,
+  );
+}

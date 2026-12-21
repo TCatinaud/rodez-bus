@@ -1,0 +1,5 @@
+stop_id,stop_name,stop_lat,stop_lon,location_type,wheelchair_boarding
+GARE,Gare SNCF,44.35770,2.56770,0,1
+ARMES,Place d'Armes,44.35060,2.57500,0,1
+BOURRAN,Bourran,44.34890,2.55200,0,2
+FOCH,Lycée Foch,44.35300,2.57900,0,0

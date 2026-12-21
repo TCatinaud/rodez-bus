@@ -13,7 +13,14 @@ import { Graphe, distance, longueur, type ElementOsm, type Point } from "./routa
 import { cleSegment, ecrireSegments, lireSegments, simplifier, type Segments } from "./segments.ts";
 import { chargerGtfs } from "./source.ts";
 
-const OVERPASS = process.env.OVERPASS_URL ?? "https://overpass-api.de/api/interpreter";
+/** Instances Overpass publiques, essayées dans l'ordre (elles saturent parfois). */
+const OVERPASS = process.env.OVERPASS_URL
+  ? [process.env.OVERPASS_URL]
+  : [
+      "https://overpass-api.de/api/interpreter",
+      "https://overpass.private.coffee/api/interpreter",
+      "https://maps.mail.ru/osm/tools/overpass/api/interpreter",
+    ];
 
 /** Voies qu'un bus peut emprunter. */
 const VOIES = "motorway|motorway_link|trunk|trunk_link|primary|primary_link|secondary|secondary_link|tertiary|tertiary_link|unclassified|residential|living_street|service|busway|bus_guideway";
@@ -89,13 +96,25 @@ way["highway"~"^(${VOIES})$"]["access"!~"^(no|private)$"]["service"!~"^(parking_
 .voies out body;
 node(w.voies);
 out skel qt;`;
-  console.log("Téléchargement du réseau routier OpenStreetMap (Overpass)…");
-  const reponse = await fetch(OVERPASS, {
-    method: "POST",
-    headers: { "Content-Type": "application/x-www-form-urlencoded", "User-Agent": "rodez-bus-gtfs/0.1" },
-    body: new URLSearchParams({ data: requete }),
-  });
-  if (!reponse.ok) throw new Error(`Overpass a répondu ${reponse.status} : ${await reponse.text()}`);
-  const { elements } = (await reponse.json()) as { elements: ElementOsm[] };
-  return elements;
+  const erreurs: string[] = [];
+  for (let essai = 0; essai < 2; essai++) {
+    for (const url of OVERPASS) {
+      console.log(`Téléchargement du réseau routier OpenStreetMap (${new URL(url).host})…`);
+      try {
+        const reponse = await fetch(url, {
+          method: "POST",
+          headers: { "Content-Type": "application/x-www-form-urlencoded", "User-Agent": "rodez-bus-gtfs/0.1" },
+          body: new URLSearchParams({ data: requete }),
+        });
+        if (!reponse.ok) throw new Error(`${reponse.status} ${reponse.statusText}`);
+        const { elements } = (await reponse.json()) as { elements: ElementOsm[] };
+        return elements;
+      } catch (e) {
+        erreurs.push(`${new URL(url).host} : ${(e as Error).message}`);
+        console.warn(`  échec : ${(e as Error).message}`);
+      }
+    }
+    await new Promise((r) => setTimeout(r, 30_000));
+  }
+  throw new Error(`Aucune instance Overpass n'a répondu :\n${erreurs.join("\n")}`);
 }

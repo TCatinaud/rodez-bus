@@ -1,8 +1,8 @@
 import type { FeatureCollection } from "geojson";
-import { GeolocateControl, MapLibreMap, NavigationControl, setWorkerUrl, type GeoJSONSource } from "maplibre-gl";
+import { GeolocateControl, MapLibreMap, NavigationControl, Popup, setWorkerUrl, type GeoJSONSource } from "maplibre-gl";
 import urlWorker from "maplibre-gl/dist/maplibre-gl-worker.mjs?url";
 import { useEffect, useRef } from "react";
-import { urlTraces } from "../donnees";
+import { urlAVerifier, urlTraces } from "../donnees";
 import type { Arret } from "../domain/types";
 
 // Fond de carte OpenFreeMap (OSM, sans clé ni quota) pour démarrer.
@@ -12,6 +12,9 @@ const STYLE = "https://tiles.openfreemap.org/styles/positron";
 setWorkerUrl(urlWorker);
 
 const RODEZ: [number, number] = [2.575, 44.3506];
+
+/** Vue de contrôle des tracés : ajouter ?verifier à l'adresse de la page. */
+const MODE_VERIFICATION = new URLSearchParams(location.search).has("verifier");
 
 interface Props {
   arrets: Arret[];
@@ -29,6 +32,35 @@ function enGeoJson(arrets: Arret[], selection: string | null): FeatureCollection
       geometry: { type: "Point", coordinates: [a.lon, a.lat] },
     })),
   };
+}
+
+/** Tracés suspects en rouge ; un clic donne la clé à utiliser dans scripts/gtfs/corrections.json. */
+function ajouterCoucheVerification(map: MapLibreMap) {
+  map.addSource("a-verifier", { type: "geojson", data: urlAVerifier });
+  map.addLayer({
+    id: "a-verifier",
+    type: "line",
+    source: "a-verifier",
+    layout: { "line-cap": "round" },
+    paint: { "line-color": "#d00000", "line-width": 7, "line-opacity": 0.6, "line-dasharray": [1, 1.5] },
+  });
+  map.on("click", "a-verifier", (e) => {
+    const p = e.features?.[0]?.properties;
+    if (!p) return;
+    const contenu = document.createElement("div");
+    contenu.style.fontSize = "13px";
+    for (const [libelle, valeur] of [
+      ["", p.titre],
+      ["Lignes : ", p.lignes],
+      ["", p.raisons],
+      ["Clé de correction : ", p.correction],
+    ]) {
+      const ligne = document.createElement("p");
+      ligne.textContent = `${libelle}${valeur}`;
+      contenu.append(ligne);
+    }
+    new Popup().setLngLat(e.lngLat).setDOMContent(contenu).addTo(map);
+  });
 }
 
 export function Carte({ arrets, arretSelectionne, onSelection }: Props) {
@@ -61,6 +93,7 @@ export function Carte({ arrets, arretSelectionne, onSelection }: Props) {
         layout: { "line-cap": "round", "line-join": "round" },
         paint: { "line-color": ["get", "couleur"], "line-width": 4, "line-opacity": 0.85 },
       });
+      if (MODE_VERIFICATION) ajouterCoucheVerification(map);
       map.addSource("arrets", { type: "geojson", data: enGeoJson(arrets, null) });
       map.addLayer({
         id: "arrets",

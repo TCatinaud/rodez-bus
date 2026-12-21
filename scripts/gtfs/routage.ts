@@ -17,6 +17,18 @@ export interface ElementOsm {
 interface Arete {
   vers: number;
   cout: number;
+  /** Voie de desserte (service, living_street) : comptée pour signaler les tracés suspects. */
+  desserte: boolean;
+}
+
+/** Point d'accroche possible d'un arrêt sur une voie. */
+export interface Accroche {
+  noeud: number;
+  point: Point;
+  /** Distance de l'arrêt à la voie, en mètres. */
+  distance: number;
+  /** Distance pondérée par le type de voie : plus elle est faible, plus l'accroche est probable. */
+  score: number;
 }
 
 /** Coefficient de coût par type de voie : on évite les raccourcis par les parkings et les impasses. */
@@ -27,15 +39,30 @@ const PENALITES: Record<string, number> = {
   unclassified: 1.1,
 };
 
+/**
+ * Pondération de la distance d'accroche : un arrêt posé entre une route principale et une voie
+ * de résidence est accroché à la route principale, même si la résidence est un peu plus proche.
+ */
+const ACCROCHE: Record<string, number> = {
+  service: 4,
+  living_street: 3,
+  residential: 1.6,
+  unclassified: 1.3,
+};
+
+const DESSERTES = new Set(["service", "living_street"]);
+
 export class Graphe {
   readonly positions: Point[] = [];
   readonly aretes: Arete[][] = [];
-  private segments: { a: number; b: number; sens: Sens }[] = [];
+  private segments: { a: number; b: number; sens: Sens; voie: number; highway: string }[] = [];
   private index = new Map<string, number[]>();
   /** Nœuds déjà accrochés sur chaque segment, pour relier deux arrêts posés sur la même voie. */
   private accroches = new Map<number, { t: number; noeud: number }[]>();
 
-  static depuisOsm(elements: ElementOsm[]): Graphe {
+  /** `voiesExclues` : identifiants OSM de voies que les bus n'empruntent pas (résidences privées…). */
+  static depuisOsm(elements: ElementOsm[], voiesExclues: number[] = []): Graphe {
+    const exclues = new Set(voiesExclues);
     const graphe = new Graphe();
     const ids = new Map<number, number>();
     for (const e of elements) {
@@ -44,14 +71,14 @@ export class Graphe {
       }
     }
     for (const e of elements) {
-      if (e.type !== "way" || !e.nodes) continue;
+      if (e.type !== "way" || !e.nodes || exclues.has(e.id)) continue;
       const sens = sensDeCirculation(e.tags ?? {});
-      const penalite = PENALITES[e.tags?.highway ?? ""] ?? 1;
+      const highway = e.tags?.highway ?? "";
       for (let i = 1; i < e.nodes.length; i++) {
         const a = ids.get(e.nodes[i - 1]);
         const b = ids.get(e.nodes[i]);
         if (a === undefined || b === undefined) continue;
-        graphe.ajouterSegment(a, b, sens, penalite);
+        graphe.ajouterSegment(a, b, sens, highway, e.id);
       }
     }
     return graphe;
@@ -63,11 +90,12 @@ export class Graphe {
     return this.positions.length - 1;
   }
 
-  ajouterSegment(a: number, b: number, sens: Sens, penalite = 1): void {
-    const cout = distance(this.positions[a], this.positions[b]) * penalite;
-    if (sens !== "inverse") this.aretes[a].push({ vers: b, cout });
-    if (sens !== "direct") this.aretes[b].push({ vers: a, cout });
-    const n = this.segments.push({ a, b, sens }) - 1;
+  ajouterSegment(a: number, b: number, sens: Sens, highway = "residential", voie = 0): void {
+    const cout = distance(this.positions[a], this.positions[b]) * (PENALITES[highway] ?? 1);
+    const desserte = DESSERTES.has(highway);
+    if (sens !== "inverse") this.aretes[a].push({ vers: b, cout, desserte });
+    if (sens !== "direct") this.aretes[b].push({ vers: a, cout, desserte });
+    const n = this.segments.push({ a, b, sens, voie, highway }) - 1;
     for (const cle of cellules(this.positions[a], this.positions[b])) {
       const liste = this.index.get(cle) ?? [];
       liste.push(n);
@@ -76,50 +104,68 @@ export class Graphe {
   }
 
   /**
-   * Ajoute un nœud sur la voie la plus proche du point (projection orthogonale),
-   * relié aux deux extrémités de cette voie selon son sens de circulation.
-   * Renvoie null si aucune voie n'est à moins de `rayon` mètres.
+   * Points d'accroche possibles d'un arrêt : projection sur les voies à moins de `rayon` mètres,
+   * une par voie OSM, triées par score (distance pondérée par le type de voie).
+   * Chaque accroche ajoute au graphe un nœud relié aux extrémités du segment selon son sens.
    */
-  accrocher(p: Point, rayon = 60): { noeud: number; point: Point } | null {
-    let meilleur: { s: number; t: number; d: number; q: Point } | null = null;
+  candidats(p: Point, rayon = 60, max = 3): Accroche[] {
+    const meilleurParVoie = new Map<number, { s: number; t: number; d: number; q: Point; score: number }>();
     for (const cle of voisinage(p)) {
       for (const s of this.index.get(cle) ?? []) {
-        const { a, b } = this.segments[s];
+        const { a, b, voie, highway } = this.segments[s];
         const { t, q } = projeter(p, this.positions[a], this.positions[b]);
         const d = distance(p, q);
-        if (d <= rayon && (!meilleur || d < meilleur.d)) meilleur = { s, t, d, q };
+        if (d > rayon) continue;
+        const score = d * (ACCROCHE[highway] ?? 1);
+        const actuel = meilleurParVoie.get(voie);
+        if (!actuel || score < actuel.score) meilleurParVoie.set(voie, { s, t, d, q, score });
       }
     }
-    if (!meilleur) return null;
-    const { a, b, sens } = this.segments[meilleur.s];
-    const noeud = this.ajouterNoeud(meilleur.q);
-    const versA = distance(meilleur.q, this.positions[a]);
-    const versB = distance(meilleur.q, this.positions[b]);
-    if (sens !== "inverse") {
-      this.aretes[a].push({ vers: noeud, cout: versA });
-      this.aretes[noeud].push({ vers: b, cout: versB });
-    }
-    if (sens !== "direct") {
-      this.aretes[b].push({ vers: noeud, cout: versB });
-      this.aretes[noeud].push({ vers: a, cout: versA });
-    }
-    const voisins = this.accroches.get(meilleur.s) ?? [];
-    for (const autre of voisins) {
-      const cout = distance(meilleur.q, this.positions[autre.noeud]);
-      const [avant, apres] = autre.t < meilleur.t ? [autre.noeud, noeud] : [noeud, autre.noeud];
-      if (sens !== "inverse") this.aretes[avant].push({ vers: apres, cout });
-      if (sens !== "direct") this.aretes[apres].push({ vers: avant, cout });
-    }
-    voisins.push({ t: meilleur.t, noeud });
-    this.accroches.set(meilleur.s, voisins);
-    return { noeud, point: meilleur.q };
+    return [...meilleurParVoie.values()]
+      .sort((x, y) => x.score - y.score)
+      .slice(0, max)
+      .map((m) => ({ noeud: this.inserer(m.s, m.t, m.q), point: m.q, distance: m.d, score: m.score }));
   }
 
-  /** A* : liste des positions du chemin, ou null s'il n'existe pas. */
-  chemin(depart: number, arrivee: number): Point[] | null {
+  /** Meilleure accroche, ou null si aucune voie n'est assez proche. */
+  accrocher(p: Point, rayon = 60): Accroche | null {
+    return this.candidats(p, rayon, 1)[0] ?? null;
+  }
+
+  private inserer(s: number, t: number, q: Point): number {
+    const { a, b, sens, highway } = this.segments[s];
+    const desserte = DESSERTES.has(highway);
+    const facteur = PENALITES[highway] ?? 1;
+    const deja = (this.accroches.get(s) ?? []).find((x) => Math.abs(x.t - t) < 1e-9);
+    if (deja) return deja.noeud;
+    const noeud = this.ajouterNoeud(q);
+    const versA = distance(q, this.positions[a]) * facteur;
+    const versB = distance(q, this.positions[b]) * facteur;
+    if (sens !== "inverse") {
+      this.aretes[a].push({ vers: noeud, cout: versA, desserte });
+      this.aretes[noeud].push({ vers: b, cout: versB, desserte });
+    }
+    if (sens !== "direct") {
+      this.aretes[b].push({ vers: noeud, cout: versB, desserte });
+      this.aretes[noeud].push({ vers: a, cout: versA, desserte });
+    }
+    const voisins = this.accroches.get(s) ?? [];
+    for (const autre of voisins) {
+      const cout = distance(q, this.positions[autre.noeud]) * facteur;
+      const [avant, apres] = autre.t < t ? [autre.noeud, noeud] : [noeud, autre.noeud];
+      if (sens !== "inverse") this.aretes[avant].push({ vers: apres, cout, desserte });
+      if (sens !== "direct") this.aretes[apres].push({ vers: avant, cout, desserte });
+    }
+    voisins.push({ t, noeud });
+    this.accroches.set(s, voisins);
+    return noeud;
+  }
+
+  /** A* : positions du chemin, son coût et les mètres parcourus sur des voies de desserte. */
+  chemin(depart: number, arrivee: number): { points: Point[]; cout: number; desserte: number } | null {
     const cible = this.positions[arrivee];
     const couts = new Map<number, number>([[depart, 0]]);
-    const precedents = new Map<number, number>();
+    const precedents = new Map<number, Arete & { de: number }>();
     const tas = new Tas();
     tas.ajouter(depart, distance(this.positions[depart], cible));
     const vus = new Set<number>();
@@ -127,20 +173,23 @@ export class Graphe {
     while (tas.taille > 0) {
       const courant = tas.extraire();
       if (courant === arrivee) {
-        const chemin: Point[] = [];
-        for (let n: number | undefined = arrivee; n !== undefined; n = precedents.get(n)) {
-          chemin.push(this.positions[n]);
+        const points: Point[] = [this.positions[arrivee]];
+        let desserte = 0;
+        for (let arete = precedents.get(arrivee); arete; arete = precedents.get(arete.de)) {
+          points.push(this.positions[arete.de]);
+          if (arete.desserte) desserte += distance(this.positions[arete.de], this.positions[arete.vers]);
         }
-        return chemin.reverse();
+        return { points: points.reverse(), cout: couts.get(arrivee)!, desserte };
       }
       if (vus.has(courant)) continue;
       vus.add(courant);
       const base = couts.get(courant)!;
-      for (const { vers, cout } of this.aretes[courant]) {
+      for (const arete of this.aretes[courant]) {
+        const { vers, cout } = arete;
         const nouveau = base + cout;
         if (nouveau < (couts.get(vers) ?? Infinity)) {
           couts.set(vers, nouveau);
-          precedents.set(vers, courant);
+          precedents.set(vers, { ...arete, de: courant });
           tas.ajouter(vers, nouveau + distance(this.positions[vers], cible));
         }
       }

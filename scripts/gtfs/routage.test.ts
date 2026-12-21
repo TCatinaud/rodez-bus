@@ -24,7 +24,7 @@ describe("Graphe", () => {
     // D'un arrêt sur la rue du haut, côté est, vers un arrêt côté ouest : interdit tout droit.
     const depart = g.accrocher([2.5715, 44.35201])!;
     const arrivee = g.accrocher([2.5705, 44.35201])!;
-    const chemin = g.chemin(depart.noeud, arrivee.noeud)!;
+    const chemin = g.chemin(depart.noeud, arrivee.noeud)!.points;
     expect(chemin).toContainEqual([2.572, 44.35]);
     expect(longueur(chemin)).toBeGreaterThan(400);
   });
@@ -33,7 +33,41 @@ describe("Graphe", () => {
     const g = Graphe.depuisOsm(osm);
     const depart = g.accrocher([2.5705, 44.35201])!;
     const arrivee = g.accrocher([2.5715, 44.35201])!;
-    expect(longueur(g.chemin(depart.noeud, arrivee.noeud)!)).toBeLessThan(120);
+    expect(longueur(g.chemin(depart.noeud, arrivee.noeud)!.points)).toBeLessThan(120);
+  });
+
+  it("préfère la route principale à une voie de résidence un peu plus proche", () => {
+    // Route principale à 20 m au sud de l'arrêt, voie de service à 10 m au nord.
+    const g = Graphe.depuisOsm([
+      noeud(1, 2.57, 44.35),
+      noeud(2, 2.572, 44.35),
+      noeud(3, 2.57, 44.35027),
+      noeud(4, 2.572, 44.35027),
+      { type: "way", id: 20, nodes: [1, 2], tags: { highway: "secondary" } },
+      { type: "way", id: 21, nodes: [3, 4], tags: { highway: "service" } },
+    ]);
+    const accroche = g.accrocher([2.571, 44.35018])!;
+    expect(accroche.point[1]).toBeCloseTo(44.35, 5);
+    expect(g.candidats([2.571, 44.35018])).toHaveLength(2);
+  });
+
+  it("ignore les voies exclues", () => {
+    // Sans la rue du haut, le point le plus proche est à 80 m (rues latérales) : hors rayon.
+    expect(Graphe.depuisOsm(osm).accrocher([2.571, 44.35201])).not.toBeNull();
+    expect(Graphe.depuisOsm(osm, [12]).accrocher([2.571, 44.35201])).toBeNull();
+  });
+
+  it("compte les mètres parcourus sur des voies de desserte", () => {
+    const g = Graphe.depuisOsm([
+      noeud(1, 2.57, 44.35),
+      noeud(2, 2.571, 44.35),
+      noeud(3, 2.572, 44.35),
+      { type: "way", id: 30, nodes: [1, 2], tags: { highway: "service" } },
+      { type: "way", id: 31, nodes: [2, 3], tags: { highway: "primary" } },
+    ]);
+    const chemin = g.chemin(g.accrocher([2.5701, 44.35])!.noeud, g.accrocher([2.5719, 44.35])!.noeud)!;
+    expect(chemin.desserte).toBeGreaterThan(70);
+    expect(chemin.desserte).toBeLessThan(80);
   });
 
   it("n'accroche pas un point loin de toute route", () => {

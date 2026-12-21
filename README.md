@@ -34,7 +34,30 @@ Cliquez sur un arrêt de la carte pour voir ses prochains passages.
 
 Le `shapes.txt` publié pour Rodez relie les arrêts en ligne droite. `pnpm traces` calcule l'itinéraire routier entre chaque paire d'arrêts consécutifs (réseau OpenStreetMap via l'API Overpass, plus court chemin respectant les sens uniques) et l'enregistre dans `scripts/gtfs/segments.json`, qui est versionné. `pnpm donnees` s'en sert ensuite sans réseau supplémentaire et signale les tronçons restés en ligne droite.
 
-À relancer quand une nouvelle version du GTFS ajoute des arrêts ou des itinéraires (`pnpm traces --tout` recalcule tout), puis committer `segments.json`.
+À relancer quand une nouvelle version du GTFS ajoute des arrêts ou des itinéraires (`pnpm traces --tout` recalcule tout), puis committer `segments.json`. Le workflow GitHub « Tracés » le fait aussi (Actions > Tracés > Run workflow), et se relance tout seul quand `corrections.json` change.
+
+Pour chaque arrêt, le calcul essaie les voies proches (une route principale l'emporte sur une voie de résidence un peu plus proche) et garde le trajet le plus court.
+
+### Trouver les erreurs
+
+`pnpm traces` liste les tronçons suspects dans `scripts/gtfs/a-verifier.json` : détour important, boucle ou demi-tour, passage par une voie de desserte, ou tracé laissé en ligne droite. Après `pnpm donnees`, ouvrez http://localhost:5173/?verifier : ils apparaissent en rouge pointillé, et un clic donne la clé de correction (`id arrêt départ>id arrêt arrivée`).
+
+### Corriger
+
+Dans `scripts/gtfs/corrections.json` :
+
+```json
+{
+  "voiesExclues": [123456789],
+  "troncons": {
+    "221>92": { "via": [[2.56845, 44.37365]], "note": "pas de boucle dans la résidence" },
+    "68>221": { "ligneDroite": true }
+  }
+}
+```
+
+- `voiesExclues` : identifiants de voies OpenStreetMap interdites aux bus (sur openstreetmap.org, clic droit > « Interroger les objets »). Corriger OSM lui-même (par exemple `access=private` sur une voie de résidence) profite aussi aux autres utilisateurs.
+- `troncons` : pour un tronçon, des points de passage `via` ([longitude, latitude], dans l'ordre) ou `ligneDroite`. Un tronçon corrigé n'apparaît plus dans la liste à vérifier.
 
 ## Vérifier et construire
 

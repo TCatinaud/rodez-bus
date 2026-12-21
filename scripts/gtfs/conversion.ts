@@ -14,7 +14,6 @@ import { decalerDate, jourSemaine, lireHeureGtfs } from "../../src/domain/temps.
 import type { Ligne as LigneCsv } from "./csv.ts";
 import type { TablesGtfs } from "./lecture.ts";
 import { suivreLesRoutes, type Segments } from "./segments.ts";
-import { enVacances, type Periode } from "./vacances.ts";
 
 export interface Trace {
   type: "Feature";
@@ -33,18 +32,6 @@ export interface DonneesConverties {
   version: VersionDonnees;
 }
 
-export interface Options {
-  /** Itinéraires routiers entre arrêts (segments.json). */
-  segments?: Segments;
-  /** Vacances scolaires : les courses scolaires n'y roulent pas. */
-  vacances?: Periode[];
-  /** Noms courts des lignes scolaires. */
-  lignesScolaires?: string[];
-}
-
-/** Suffixe ajouté au service des courses scolaires, absent du calendrier pendant les vacances. */
-export const SUFFIXE_SCOLAIRE = "|scolaire";
-
 export interface Origine {
   empreinte: string;
   source: string;
@@ -53,8 +40,8 @@ export interface Origine {
 
 const JOURS = ["monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"];
 
-export function convertir(tables: TablesGtfs, origine: Origine, options: Options = {}): DonneesConverties {
-  const { segments = new Map(), vacances = [], lignesScolaires = [] } = options;
+/** `segments` : itinéraires routiers entre arrêts (segments.json). */
+export function convertir(tables: TablesGtfs, origine: Origine, segments: Segments = new Map()): DonneesConverties {
   const table = (nom: string, obligatoire = true): LigneCsv[] => {
     const t = tables.get(nom);
     if (!t && obligatoire) throw new Error(`Fichier GTFS manquant : ${nom}.txt`);
@@ -86,10 +73,8 @@ export function convertir(tables: TablesGtfs, origine: Origine, options: Options
     nomLong: r.route_long_name,
     couleur: `#${r.route_color || "555555"}`,
     couleurTexte: `#${r.route_text_color || "FFFFFF"}`,
-    type: lignesScolaires.includes(r.route_short_name) ? "scolaire" : typeDeLigne(r),
+    type: typeDeLigne(r),
   }));
-  const scolaires = new Set(lignes.filter((l) => l.type === "scolaire").map((l) => l.id));
-  const servicesScolaires = new Set<string>();
   const couleurs = new Map(lignes.map((l) => [l.id, l.couleur]));
 
   // Départs et lignes par arrêt. Un terminus n'a pas de départ mais reste sur la carte.
@@ -103,7 +88,6 @@ export function convertir(tables: TablesGtfs, origine: Origine, options: Options
       set.add(course.route_id);
       lignesParArret.set(st.stop_id, set);
     }
-    if (scolaires.has(course.route_id)) servicesScolaires.add(course.service_id);
     const destination = course.trip_headsign || nomsArrets.get(liste.at(-1)!.stop_id) || "";
     liste.forEach((st, i) => {
       // On ne monte ni au terminus, ni à un arrêt où la montée est interdite.
@@ -113,7 +97,7 @@ export function convertir(tables: TablesGtfs, origine: Origine, options: Options
       const depart: Depart = {
         l: course.route_id,
         d: destination,
-        s: scolaires.has(course.route_id) ? course.service_id + SUFFIXE_SCOLAIRE : course.service_id,
+        s: course.service_id,
         h: lireHeureGtfs(heure),
         p: pmr(course.wheelchair_accessible),
       };
@@ -152,11 +136,6 @@ export function convertir(tables: TablesGtfs, origine: Origine, options: Options
   }
 
   const calendrier = construireCalendrier(table("calendar", false), table("calendar_dates", false));
-  for (const [date, services] of Object.entries(calendrier.services)) {
-    if (enVacances(date, vacances)) continue;
-    const enPlus = services.filter((s) => servicesScolaires.has(s)).map((s) => s + SUFFIXE_SCOLAIRE);
-    calendrier.services[date] = [...services, ...enPlus].sort();
-  }
 
   return {
     lignes,
@@ -175,10 +154,9 @@ export function convertir(tables: TablesGtfs, origine: Origine, options: Options
   };
 }
 
-/** Heuristique à vérifier sur le vrai GTFS de Rodez. */
+/** Les lignes scolaires de Rodez ne sont pas dans le GTFS (et hors du périmètre de l'app). */
 export function typeDeLigne(route: LigneCsv): TypeLigne {
   const texte = `${route.route_short_name} ${route.route_long_name} ${route.route_desc ?? ""}`;
-  if (/scolaire/i.test(texte)) return "scolaire";
   if (/\b(TAD|à la demande|sur réservation)\b/i.test(texte)) return "tad";
   return "urbain";
 }

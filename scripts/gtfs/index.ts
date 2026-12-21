@@ -10,10 +10,8 @@ import { mkdir, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { parseArgs } from "node:util";
 import { convertir } from "./conversion.ts";
-import { LIGNES_SCOLAIRES } from "./scolaire.ts";
 import { lireSegments } from "./segments.ts";
 import { chargerGtfs } from "./source.ts";
-import { telechargerVacances, type Periode } from "./vacances.ts";
 
 const SORTIE = "public/donnees";
 
@@ -24,19 +22,7 @@ const { values } = parseArgs({
 const { tables, empreinte, source } = await chargerGtfs(values);
 const segments = await lireSegments();
 
-let vacances: Periode[] = [];
-try {
-  vacances = await telechargerVacances();
-} catch (e) {
-  // Sans calendrier scolaire, les courses scolaires restent affichées tous les jours plutôt que de disparaître.
-  console.warn(`Vacances scolaires non récupérées, courses scolaires affichées tous les jours : ${(e as Error).message}`);
-}
-
-const donnees = convertir(tables, { empreinte, source, genereLe: new Date() }, {
-  segments,
-  vacances,
-  lignesScolaires: LIGNES_SCOLAIRES,
-});
+const donnees = convertir(tables, { empreinte, source, genereLe: new Date() }, segments);
 
 await rm(SORTIE, { recursive: true, force: true });
 await mkdir(join(SORTIE, "passages"), { recursive: true });

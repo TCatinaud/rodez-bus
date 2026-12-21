@@ -1,7 +1,7 @@
 // Format des fichiers JSON produits par scripts/gtfs et lus par l'app (public/donnees/).
 // Le script et l'app importent tous les deux ce fichier : changer un type ici change les deux côtés.
 
-export type TypeLigne = "urbain" | "scolaire" | "tad";
+export type TypeLigne = "urbain" | "tad";
 
 /** lignes.json */
 export interface Ligne {

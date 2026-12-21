@@ -1,6 +1,6 @@
 # Rodez bus
 
-Web app **non officielle** des horaires de bus de Rodez : carte du réseau, prochains passages, lignes scolaires.
+Web app **non officielle** des horaires de bus de Rodez : carte du réseau et prochains passages.
 Les horaires sont théoriques et viennent du GTFS publié sur [transport.data.gouv.fr](https://transport.data.gouv.fr) (Licence Ouverte 2.0).
 
 ## Stack
@@ -30,6 +30,12 @@ Pour forcer l'URL du GTFS : `GTFS_URL=https://… pnpm donnees`.
 
 Cliquez sur un arrêt de la carte pour voir ses prochains passages.
 
+## Tracés des lignes
+
+Le `shapes.txt` publié pour Rodez relie les arrêts en ligne droite. `pnpm traces` calcule l'itinéraire routier entre chaque paire d'arrêts consécutifs (réseau OpenStreetMap via l'API Overpass, plus court chemin respectant les sens uniques) et l'enregistre dans `scripts/gtfs/segments.json`, qui est versionné. `pnpm donnees` s'en sert ensuite sans réseau supplémentaire et signale les tronçons restés en ligne droite.
+
+À relancer quand une nouvelle version du GTFS ajoute des arrêts ou des itinéraires (`pnpm traces --tout` recalcule tout), puis committer `segments.json`.
+
 ## Vérifier et construire
 
 ```bash
@@ -42,7 +48,7 @@ pnpm preview        # sert dist/ sur http://localhost:4173
 ## Organisation du code
 
 ```
-scripts/gtfs/   téléchargement, lecture (zip, CSV) et conversion du GTFS ; mini GTFS de test dans fixtures/
+scripts/gtfs/   téléchargement, lecture (zip, CSV), conversion du GTFS, calcul des tracés ; mini GTFS de test dans fixtures/
 src/domain/     types des JSON, heures GTFS (fuseau Europe/Paris, heures > 24 h), prochains passages
 src/carte/      carte MapLibre : tracés et arrêts
 src/ecrans/     fiche arrêt
@@ -54,7 +60,7 @@ public/         fichiers copiés tels quels dans dist/ (.htaccess) ; public/donn
 
 | Fichier | Contenu |
 |---|---|
-| `lignes.json` | id, nom, couleurs GTFS, type (urbain, scolaire, TAD) |
+| `lignes.json` | id, nom, couleurs GTFS, type (urbain, TAD) |
 | `arrets.json` | id, nom, position, accessibilité PMR, lignes desservies |
 | `traces.geojson` | un tracé par ligne et par direction |
 | `passages/<arrêt>.json` | départs de l'arrêt, triés par heure |
